@@ -103,7 +103,9 @@ function texturePetale(couleur) {
 const CARTES = [
   { nom: 'grue', effet: 'petales',
     couleurs: ['#e0204a', '#ff4d6d', '#f7708a', '#ff8a5c', '#c8143c'],
-    zone: { x: [-0.38, 0.42], y: [-0.1, 0.35] } },
+    zone: { x: [-0.38, 0.42], y: [-0.1, 0.35] },
+    sol: { y: -0.372, x: [-0.37, 0.06] },   // le sol aux pieds de la grue
+    reste: [6, 10] },                         // secondes où un pétale reste au sol
 ];
 
 // ---------- scène AR ----------
@@ -117,27 +119,31 @@ const { renderer, scene, camera } = mindar;
 const horloge = new THREE.Clock();
 const lisse = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// Effet « pétales qui tombent », réglable par carte
+// Effet « pétales qui tombent » puis se posent au sol, réglable par carte
 function creerPetales(groupe, carte) {
   const tex = carte.couleurs.map(texturePetale);
   const liste = [];
-  const z = carte.zone;
+  const z = carte.zone, sol = carte.sol, reste = carte.reste || [6, 10];
   function lancer(p, depart) {
     const d = p.userData;
     d.x0 = z.x[0] + Math.random() * (z.x[1] - z.x[0]);
     d.y0 = z.y[0] + Math.random() * (z.y[1] - z.y[0]);
-    d.z0 = 0.005 + Math.random() * 0.03;
-    d.vy = 0.06 + Math.random() * 0.07;
-    d.vz = 0.02 + Math.random() * 0.06;
-    d.vent = 0.04 + Math.random() * 0.06;
+    d.z0 = 0.004 + Math.random() * 0.02;
+    d.vy = 0.07 + Math.random() * 0.06;
+    d.vent = 0.02 + Math.random() * 0.04;
     d.phase = Math.random() * 6.28;
     d.rot = [Math.random() * 3, Math.random() * 3, Math.random() * 3];
+    d.xSol = sol.x[0] + Math.random() * (sol.x[1] - sol.x[0]);
+    d.ySol = sol.y + (Math.random() - 0.35) * 0.04;     // petit tas, pas une ligne
+    d.chute = (d.y0 - d.ySol) / d.vy;                    // durée de la chute
+    d.pose = reste[0] + Math.random() * (reste[1] - reste[0]);
     d.vie = 0;
     d.ne = depart ? Math.random() * 4 : 0;
+    p.scale.set(1, 1, 1);
   }
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 140; i++) {
     const m = new THREE.MeshBasicMaterial({ map: tex[i % tex.length], transparent: true, side: THREE.DoubleSide, depthWrite: false, opacity: 0 });
-    const s = 0.028 + Math.random() * 0.03;
+    const s = 0.026 + Math.random() * 0.026;
     const p = new THREE.Mesh(new THREE.PlaneGeometry(s, s), m);
     p.userData = {}; lancer(p, true);
     groupe.add(p); liste.push(p);
@@ -150,10 +156,21 @@ function creerPetales(groupe, carte) {
         if (t < d.ne) continue;
         d.vie += dt;
         const v = d.vie;
-        p.position.set(d.x0 + Math.sin(v * 1.8 + d.phase) * d.vent + v * 0.02, d.y0 - v * d.vy, d.z0 + v * d.vz);
-        p.rotation.set(d.rot[0] + v * 1.7, d.rot[1] + v * 2.3, d.rot[2] + v * 0.9);
-        p.material.opacity = lisse(0, 0.4, v) * (1 - lisse(-0.45, -0.6, p.position.y)) * (1 - lisse(5.5, 6.5, v));
-        if (p.position.y < -0.62 || v > 6.5) lancer(p, false);
+        if (v < d.chute) {
+          // en l'air : descend en se balançant vers le sol, aux pieds de la grue
+          const k = v / d.chute, doux = k * k;
+          const amorti = 1 - k * k;                         // le balancement s'arrête près du sol
+          p.position.set(d.x0 + (d.xSol - d.x0) * doux + Math.sin(v * 1.8 + d.phase) * d.vent * amorti,
+                         d.y0 - v * d.vy, d.z0 * (1 - k) + 0.004);
+          p.rotation.set(d.rot[0] + v * 1.7, d.rot[1] + v * 2.3, d.rot[2] + v * 0.9);
+          p.material.opacity = lisse(0, 0.4, v);
+        } else {
+          // posé au sol : à plat, il reste un moment puis s'efface doucement
+          const w = v - d.chute;
+          if (w < dt + 0.0001) { p.position.set(d.xSol, d.ySol, 0.004 + Math.random() * 0.004); p.rotation.set(0, 0, d.rot[2] + d.chute * 0.9); const e = 0.75 + Math.random() * 0.35; p.scale.set(e, e * (0.45 + Math.random() * 0.3), 1); p.rotation.z = Math.random() * 6.28; }
+          p.material.opacity = 1 - lisse(d.pose, d.pose + 1.2, w);
+          if (w > d.pose + 1.2) lancer(p, false);
+        }
       }
     },
   };
