@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LuminCards · AR</title>
+<meta name="theme-color" content="#fbf7f1">
+<style>
+  :root { --brun:#5a3a22; --creme:#fbf7f1; --rouge:#d8264b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:#000; font-family: "Helvetica Neue", Arial, sans-serif; color:var(--brun); overflow:hidden; }
+  #ar { position:fixed; inset:0; }
+  .ecran { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:32px 24px; gap:18px; z-index:10; transition:opacity .6s; }
+  #intro { background:var(--creme); }
+  .logo { font-size:52px; font-weight:800; letter-spacing:6px; line-height:1; }
+  .logo span:nth-child(1){color:#8b1e22}.logo span:nth-child(2){color:#e8604c}.logo span:nth-child(3){color:#f08a3c}.logo span:nth-child(4){color:#0e6b66}.logo span:nth-child(5){color:#12a5a0}
+  .cards { font-family: Georgia, serif; letter-spacing:12px; font-size:20px; margin-top:-6px; }
+  .en { font-size:18px; font-weight:600; max-width:340px; }
+  .fr { font-size:15px; opacity:.75; max-width:340px; margin-top:-10px; }
+  .bouton { appearance:none; border:0; border-radius:999px; background:var(--rouge); color:#fff; font-size:17px; font-weight:700; padding:16px 30px; box-shadow:0 8px 24px rgba(216,38,75,.35); cursor:pointer; line-height:1.25; }
+  .bouton small { display:block; font-weight:500; opacity:.85; font-size:13px; }
+  .lien { color:inherit; font-size:14px; opacity:.7; text-decoration:underline; background:none; border:0; cursor:pointer; }
+  #vise { pointer-events:none; background:transparent; justify-content:flex-end; padding-bottom:max(48px, env(safe-area-inset-bottom)); }
+  #vise .cadre { position:fixed; left:50%; top:46%; width:68vmin; height:68vmin; transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.85); border-radius:18px; animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform:translate(-50%,-50%) scale(1.04); opacity:.6; } }
+  .bulle { background:rgba(251,247,241,.94); border-radius:16px; padding:12px 18px; }
+  .bulle .fr { margin-top:2px; }
+  #fin { background:transparent; justify-content:flex-end; padding-bottom:max(48px, env(safe-area-inset-bottom)); opacity:0; pointer-events:none; }
+  #fin.visible { opacity:1; pointer-events:auto; }
+  .cache { opacity:0 !important; pointer-events:none !important; }
+  #aide { display:none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+} }
+</script>
+</head>
+<body>
+<div id="ar"></div>
+
+<!-- Écran d'accueil -->
+<div id="intro" class="ecran">
+  <div class="logo"><span>L</span><span>U</span><span>M</span><span>I</span><span>N</span></div>
+  <div class="cards">CARDS</div>
+  <p class="en">Allow the camera, then point it at the front of your card.</p>
+  <p class="fr">Autorisez la caméra, puis visez le devant de votre carte.</p>
+  <button class="bouton" id="go" style="display:none">Try again<small>Réessayer</small></button>
+  <button class="lien" id="passer">Go to the shop · Aller à la boutique</button>
+</div>
+
+<!-- Pendant la recherche de la carte -->
+<div id="vise" class="ecran cache">
+  <div class="cadre"></div>
+  <div class="bulle">
+    <p class="en">Point at the front of your card</p>
+    <p class="fr">Visez le devant de votre carte</p>
+  </div>
+  <div id="aide" class="bulle" style="pointer-events:auto">
+    <p class="en">Card not found? Try more light.</p>
+    <p class="fr">Carte introuvable ? Essayez avec plus de lumière.</p>
+    <p style="margin-top:8px"><button class="lien" onclick="allerBoutique()">Go to the shop · Aller à la boutique</button></p>
+  </div>
+</div>
+
+<!-- Fin : vers Etsy -->
+<div id="fin" class="ecran">
+  <button class="bouton" onclick="allerBoutique()">Visit the shop<small>Visiter la boutique</small></button>
+  <div class="bulle" id="compte">
+    <p class="en">Opening the shop in <b class="n">6</b>…</p>
+    <p class="fr">Ouverture de la boutique dans <b class="n">6</b>…</p>
+    <p style="margin-top:6px"><button class="lien" id="rester">Stay here · Rester ici</button></p>
+  </div>
+</div>
+
+<script>
+  // ===== Réglages faciles à modifier =====
+  window.BOUTIQUE = "https://lumincards.etsy.com";
+  window.allerBoutique = () => { location.href = window.BOUTIQUE; };
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { MindARThree } from 'mindar-image-three';
+
+const $ = (id) => document.getElementById(id);
+$('passer').onclick = () => allerBoutique();
+
+const DUREE_AVANT_BOUTON = 8;   // secondes d'animation avant le bouton
+const COMPTE_A_REBOURS = 6;       // secondes avant d'ouvrir Etsy
+
+// ---------- petites textures dessinées ----------
+function texturePetale(couleur) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 40, 2, 32, 32, 30);
+  grad.addColorStop(0, '#fff3f5'); grad.addColorStop(.35, couleur); grad.addColorStop(1, couleur);
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(32, 60);
+  g.bezierCurveTo(4, 40, 10, 8, 26, 6); g.lineTo(32, 14); g.lineTo(38, 6);
+  g.bezierCurveTo(54, 8, 60, 40, 32, 60); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// ---------- scène AR ----------
+const mindar = new MindARThree({
+  container: $('ar'),
+  imageTargetSrc: './carte-grue.mind',
+  uiScanning: 'no', uiLoading: 'no', uiError: 'no',
+});
+const { renderer, scene, camera } = mindar;
+const ancre = mindar.addAnchor(0);
+const groupe = new THREE.Group(); ancre.group.add(groupe);
+
+// La carte fait 1 unité de large, centrée en (0,0). L'arbre est en haut.
+const couleurs = ['#e0204a', '#ff4d6d', '#f7708a', '#ff8a5c', '#c8143c'];
+const texPetales = couleurs.map(texturePetale);
+const petales = [];
+for (let i = 0; i < 170; i++) {
+  const m = new THREE.MeshBasicMaterial({ map: texPetales[i % texPetales.length], transparent: true, side: THREE.DoubleSide, depthWrite: false, opacity: 0 });
+  const s = 0.028 + Math.random() * 0.03;
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(s, s), m);
+  p.userData = { né: Math.random() * 4 };
+  groupe.add(p); petales.push(p); lancerPetale(p, true);
+}
+function lancerPetale(p, premier) {
+  const d = p.userData;
+  d.x0 = -0.38 + Math.random() * 0.8;        // sous le feuillage
+  d.y0 = -0.1 + Math.random() * 0.45;
+  d.z0 = 0.005 + Math.random() * 0.03;
+  d.vy = 0.06 + Math.random() * 0.07;
+  d.vz = 0.02 + Math.random() * 0.06;        // vient vers vous
+  d.vent = 0.04 + Math.random() * 0.06;
+  d.phase = Math.random() * 6.28;
+  d.rot = new THREE.Vector3(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+  d.vie = 0;
+  if (!premier) d.né = 0;
+}
+
+// ---------- déroulement ----------
+let debut = null;      // moment où la carte est trouvée la 1re fois
+let finAffichee = false, compteActif = false;
+const horloge = new THREE.Clock();
+ancre.onTargetFound = () => {
+  $('vise').classList.add('cache');
+  if (debut === null) debut = horloge.getElapsedTime();
+};
+ancre.onTargetLost = () => { if (!finAffichee) $('vise').classList.remove('cache'); };
+
+const lisse = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function animer() {
+  const dt = Math.min(horloge.getDelta(), 0.05);
+  const maintenant = horloge.getElapsedTime();
+  const t = debut === null ? -1 : maintenant - debut;
+
+  if (t >= 0) {
+    // pétales
+    for (const p of petales) {
+      const d = p.userData;
+      if (t < d.né) continue;
+      d.vie += dt;
+      const v = d.vie;
+      p.position.set(d.x0 + Math.sin(v * 1.8 + d.phase) * d.vent + v * 0.02, d.y0 - v * d.vy, d.z0 + v * d.vz);
+      p.rotation.set(d.rot.x + v * 1.7, d.rot.y + v * 2.3, d.rot.z + v * 0.9);
+      p.material.opacity = lisse(0, 0.4, v) * (1 - lisse(-0.45, -0.6, p.position.y)) * (1 - lisse(5.5, 6.5, v));
+      if (p.position.y < -0.62 || v > 6.5) lancerPetale(p, false);
+    }
+    if (t > DUREE_AVANT_BOUTON && !finAffichee) montrerFin();
+  }
+  renderer.render(scene, camera);
+}
+
+function montrerFin() {
+  finAffichee = true; compteActif = true;
+  $('vise').classList.add('cache');
+  $('fin').classList.add('visible');
+  let n = COMPTE_A_REBOURS;
+  const maj = () => document.querySelectorAll('#compte .n').forEach(e => e.textContent = n);
+  maj();
+  const id = setInterval(() => {
+    if (!compteActif) { clearInterval(id); return; }
+    n--; maj();
+    if (n <= 0) { clearInterval(id); allerBoutique(); }
+  }, 1000);
+  $('rester').onclick = () => { compteActif = false; $('compte').style.display = 'none'; };
+}
+
+async function demarrer() {
+  $('go').style.display = 'none';
+  try {
+    await mindar.start();
+    renderer.setAnimationLoop(animer);
+    $('intro').classList.add('cache');
+    $('vise').classList.remove('cache');
+    setTimeout(() => { if (debut === null) $('aide').style.display = 'block'; }, 15000);
+  } catch (e) {
+    console.error(e);
+    // caméra refusée ou indisponible : on peut réessayer ou aller à la boutique
+    document.querySelector('#intro .en').textContent = "We couldn't open the camera.";
+    document.querySelector('#intro .fr').textContent = "Impossible d'ouvrir la caméra.";
+    $('go').style.display = '';
+  }
+}
+$('go').onclick = demarrer;
+demarrer();   // démarre tout seul, sans bouton
+</script>
+</body>
+</html>
