@@ -51,7 +51,7 @@
   <p class="en">Allow the camera, then point it at the front of your card.</p>
   <p class="fr">Autorisez la caméra, puis visez le devant de votre carte.</p>
   <button class="bouton" id="go" style="display:none">Try again<small>Réessayer</small></button>
-  <button class="lien" id="passer">Go to the shop · Aller à la boutique</button>
+  <a class="lien" href="https://www.etsy.com/shop/lumincards">Go to the shop · Aller à la boutique</a>
 </div>
 
 <!-- Pendant la recherche d'une carte -->
@@ -69,12 +69,13 @@
 
 <!-- Bouton boutique, toujours visible -->
 <div id="fin" class="ecran">
-  <button class="bouton" onclick="allerBoutique()">Visit the shop<small>Visiter la boutique</small></button>
+  <a class="bouton" href="https://www.etsy.com/shop/lumincards" style="text-decoration:none;text-align:center">Visit the shop<small>Visiter la boutique</small></a>
 </div>
 
 <script>
   // ===== Réglages faciles à modifier =====
-  window.BOUTIQUE = "https://lumincards.etsy.com";
+  // Lien www.etsy.com/shop/... : ouvre l'application Etsy si elle est installée, sinon le site.
+  window.BOUTIQUE = "https://www.etsy.com/shop/lumincards";
   window.allerBoutique = () => { location.href = window.BOUTIQUE; };
 </script>
 
@@ -83,7 +84,6 @@ import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 
 const $ = (id) => document.getElementById(id);
-$('passer').onclick = () => allerBoutique();
 
 // ---------- petites textures dessinées ----------
 function texturePetale(couleur) {
