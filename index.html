@@ -105,10 +105,15 @@ const CARTES = [
     couleurs: ['#e0204a', '#ff4d6d', '#f7708a', '#ff8a5c', '#c8143c'],
     zone: { x: [-0.38, 0.42], y: [-0.1, 0.35] },
     sol: { y: -0.372, x: [-0.47, 0.47] },   // le sol, sur toute la largeur de la carte
-    reste: [5, 9],
+    reste: [5, 9],                            // secondes où un pétale reste au sol
     // silhouette de la grue : certains pétales passent derrière elle
     masque: { src: './grue-masque.png', boite: [150, 520, 510, 420], image: [1047, 1049] },
-    derriere: 0.45 },                         // secondes où un pétale reste au sol
+    derriere: 0.45 },
+  { nom: 'femmes-mer', effet: 'mer',
+    coeur: { x: -0.02, y: 0.0 },                     // naît entre les deux femmes
+    eau: { y: [-0.19, -0.03] },                      // bande de mer pour les reflets
+    eviter: { x: [-0.29, 0.14], y: [-0.26, 0.14] },  // pas de reflets sur les deux femmes
+    ciel: { y: [0.08, 0.42] } },
 ];
 
 // ---------- scène AR ----------
@@ -190,25 +195,187 @@ function creerPetales(groupe, carte) {
     },
   };
 }
-const EFFETS = { petales: creerPetales };
+// ---------- Effet « mer » : cœur à l'encre, oiseaux, reflets dorés, souffle de vent ----------
+function toile(w, h, dessin) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  dessin(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function textureCoeur() {
+  return toile(256, 240, g => {
+    const trace = () => { g.beginPath(); g.moveTo(128, 214);
+      g.bezierCurveTo(30, 150, 8, 88, 40, 50); g.bezierCurveTo(70, 16, 118, 30, 128, 72);
+      g.bezierCurveTo(138, 30, 186, 16, 216, 50); g.bezierCurveTo(248, 88, 226, 150, 128, 214); };
+    // lavis jaune-orangé, comme les robes
+    const gr = g.createRadialGradient(110, 100, 10, 128, 120, 120);
+    gr.addColorStop(0, 'rgba(255,205,60,.95)'); gr.addColorStop(1, 'rgba(236,140,30,.85)');
+    trace(); g.fillStyle = gr; g.fill();
+    // trait d'encre un peu tremblé, deux passages
+    g.lineCap = 'round'; g.strokeStyle = 'rgba(25,20,18,.9)';
+    for (const [dx, dy, lw] of [[0, 0, 5], [3, -2, 2]]) { g.save(); g.translate(dx, dy); g.lineWidth = lw; trace(); g.stroke(); g.restore(); }
+  });
+}
+function textureOiseau(basses) {   // basses : ailes vers le bas (battement)
+  return toile(128, 64, g => {
+    g.strokeStyle = 'rgba(30,28,30,.95)'; g.lineWidth = 4.5; g.lineCap = 'round';
+    const h = basses ? 44 : 14, c = basses ? 28 : 6;
+    g.beginPath(); g.moveTo(8, h); g.quadraticCurveTo(36, c, 64, 34); g.quadraticCurveTo(92, c, 120, h); g.stroke();
+  });
+}
+function textureSouffle() {
+  return toile(256, 64, g => {
+    g.strokeStyle = 'rgba(40,40,45,.55)'; g.lineWidth = 2; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(6, 40); g.bezierCurveTo(70, 10, 140, 60, 200, 30); g.quadraticCurveTo(230, 16, 214, 8); g.stroke();
+  });
+}
+function textureReflet() {
+  return toile(64, 64, g => {
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(255,245,190,1)'); gr.addColorStop(.3, 'rgba(255,210,100,.6)'); gr.addColorStop(1, 'rgba(255,190,60,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  });
+}
+
+function creerMer(groupe, carte) {
+  // cœur
+  const coeur = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.1125),
+    new THREE.MeshBasicMaterial({ map: textureCoeur(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+  groupe.add(coeur);
+  // oiseaux
+  const ailes = [textureOiseau(0), textureOiseau(1)];
+  const oiseaux = [];
+  for (let i = 0; i < 5; i++) {
+    const m = new THREE.MeshBasicMaterial({ map: ailes[0], transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const o = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.035), m);
+    o.userData = {}; groupe.add(o); oiseaux.push(o);
+  }
+  function lancerOiseau(o, t) {
+    const d = o.userData, versGauche = Math.random() < 0.7;
+    d.t0 = t + Math.random() * 3; d.sens = versGauche ? -1 : 1;
+    d.x0 = versGauche ? 0.58 : -0.58; d.y0 = carte.ciel.y[0] + Math.random() * (carte.ciel.y[1] - carte.ciel.y[0]);
+    d.v = 0.07 + Math.random() * 0.05; d.ph = Math.random() * 6.28; d.freq = 7 + Math.random() * 3;
+    d.taille = 0.6 + Math.random() * 0.6; d.monte = 0.02 + Math.random() * 0.05;
+    d.vz = Math.random() < 0.4 ? 0.05 : 0.01;       // certains viennent vers vous
+  }
+  // reflets dorés sur l'eau
+  const texR = textureReflet(), reflets = [];
+  const E = carte.eviter;
+  for (let i = 0; i < 40; i++) {
+    let x, y;
+    do { x = -0.48 + Math.random() * 0.96; y = carte.eau.y[0] + Math.random() * (carte.eau.y[1] - carte.eau.y[0]); }
+    while (x > E.x[0] && x < E.x[1] && y > E.y[0] && y < E.y[1]);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: texR, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.set(x, y, 0.003);
+    sp.userData = { ph: Math.random() * 6.28, v: 1.2 + Math.random() * 2.2, l: 0.02 + Math.random() * 0.03 };
+    groupe.add(sp); reflets.push(sp);
+  }
+  // souffles de vent (de droite à gauche, comme les cheveux)
+  const texS = textureSouffle(), souffles = [];
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.MeshBasicMaterial({ map: texS, transparent: true, opacity: 0, depthWrite: false });
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.055), m);
+    w.userData = { t0: 0.5 + i * 2.3, y: 0.05 + i * 0.09 }; groupe.add(w); souffles.push(w);
+  }
+
+  const CYCLE_COEUR = 7.5;
+  return {
+    recommencer() {
+      coeur.material.opacity = 0;
+      for (const o of oiseaux) { lancerOiseau(o, 0.8); o.material.opacity = 0; }
+      for (const r of reflets) r.material.opacity = 0;
+      for (const w of souffles) w.material.opacity = 0;
+    },
+    animer(t) {
+      // cœur : naît entre elles, grandit, monte en se balançant, vient vers vous, s'efface ; recommence
+      const tc = t - 1.2;
+      if (tc > 0) {
+        const c = tc % CYCLE_COEUR, k = c / CYCLE_COEUR;
+        const pop = lisse(0, 0.9, c);
+        coeur.position.set(carte.coeur.x + Math.sin(c * 1.6) * 0.03 * k, carte.coeur.y + 0.05 + k * 0.42, 0.02 + k * 0.12);
+        coeur.scale.setScalar((0.25 + 0.75 * pop) * (1 + 0.06 * Math.sin(c * 6) * pop));   // petit battement
+        coeur.rotation.z = Math.sin(c * 1.3) * 0.12;
+        coeur.material.opacity = pop * (1 - lisse(CYCLE_COEUR - 1.6, CYCLE_COEUR, c));
+      }
+      // oiseaux
+      for (const o of oiseaux) {
+        const d = o.userData, u = t - d.t0;
+        if (u < 0) continue;
+        const x = d.x0 + d.sens * d.v * u, g = 1 + u * d.vz * 2;
+        o.position.set(x, d.y0 + Math.sin(u * 0.9 + d.ph) * 0.015 + u * d.monte * 0.2, 0.01 + u * d.vz);
+        o.material.map = ailes[Math.sin(u * d.freq + d.ph) > 0 ? 0 : 1];
+        o.scale.set(d.sens * d.taille * g, d.taille * g, 1);
+        o.material.opacity = lisse(0, 0.5, u) * (1 - lisse(0.5, 0.62, Math.abs(x)));
+        if (Math.abs(x) > 0.62) lancerOiseau(o, t);
+      }
+      // reflets qui scintillent
+      for (const r of reflets) {
+        const d = r.userData, f = Math.max(0, Math.sin(t * d.v + d.ph));
+        r.material.opacity = 0.75 * lisse(0.3, 1.5, t) * f * f;
+        r.scale.set(d.l * (0.6 + f), d.l * 0.3 * (0.6 + f), 1);
+      }
+      // souffles de vent qui glissent de droite à gauche
+      for (const w of souffles) {
+        const d = w.userData;
+        if (t < d.t0) continue;
+        const c = (t - d.t0) % 6;
+        w.position.set(0.55 - c * 0.2, d.y + Math.sin(c * 2) * 0.01, 0.015);
+        w.material.opacity = 0.8 * lisse(0, 0.8, c) * (1 - lisse(3.6, 4.8, c));
+      }
+    },
+  };
+}
+
+const EFFETS = { petales: creerPetales, mer: creerMer };
 
 // Une « ancre » par carte : l'animation démarre dès que la carte est reconnue,
 // et recommence chaque fois qu'on revient sur elle.
 let visibles = 0, dejaVu = false;
+// Vidéo « carte vivante » posée pile sur la carte (facultative, par carte)
+function creerVideo(groupe, carte) {
+  const V = carte.video;
+  const el = document.createElement('video');
+  el.src = V.src; el.muted = true; el.playsInline = true; el.setAttribute('playsinline', '');
+  el.preload = 'auto'; el.crossOrigin = 'anonymous';
+  const tex = new THREE.VideoTexture(el); tex.colorSpace = THREE.SRGBColorSpace;
+  // V.cadre = partie de la vidéo qui correspond à la carte [gauche, haut, largeur, hauteur] en 0..1
+  const [cx, cy, cw, ch] = V.cadre || [0, 0, 1, 1];
+  tex.repeat.set(cw, ch); tex.offset.set(cx, 1 - cy - ch);
+  const ratio = V.ratio || 1;   // hauteur / largeur de la carte
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false });
+  const plan = new THREE.Mesh(new THREE.PlaneGeometry(1, ratio), mat);
+  plan.position.z = 0.0005; plan.renderOrder = -2;
+  groupe.add(plan);
+  let fini = false;
+  el.addEventListener('ended', () => { fini = true; });
+  return {
+    demarrer() { fini = false; el.currentTime = 0; mat.opacity = 0; el.play().catch(() => { fini = true; }); },
+    arreter() { el.pause(); mat.opacity = 0; },
+    // renvoie true quand la vidéo est finie et effacée (on peut lancer les pétales)
+    animer(t) {
+      if (!fini) { mat.opacity = lisse(0, 0.25, t); return false; }
+      mat.opacity = Math.max(0, mat.opacity - 0.02);   // fondu de retour vers la vraie carte
+      return mat.opacity <= 0;
+    },
+  };
+}
+
 const scenes = CARTES.map((carte, i) => {
   const ancre = mindar.addAnchor(i);
   const groupe = new THREE.Group(); ancre.group.add(groupe);
   const effet = EFFETS[carte.effet](groupe, carte);
-  const etat = { effet, debut: null };
+  const video = carte.video ? creerVideo(groupe, carte) : null;
+  const etat = { effet, video, debut: null, enVideo: false, debutVideo: 0 };
   ancre.onTargetFound = () => {
     visibles++; dejaVu = true;
-    etat.debut = horloge.getElapsedTime();
-    effet.recommencer();
     $('vise').classList.add('cache');
+    effet.recommencer();
+    if (video) { etat.enVideo = true; etat.debutVideo = horloge.getElapsedTime(); etat.debut = null; video.demarrer(); }
+    else etat.debut = horloge.getElapsedTime();
   };
   ancre.onTargetLost = () => {
     visibles = Math.max(0, visibles - 1);
-    etat.debut = null;
+    etat.debut = null; etat.enVideo = false;
+    if (video) video.arreter();
     if (!visibles) {
       document.querySelector('#consigne .en').textContent = 'Point at another card';
       document.querySelector('#consigne .fr').textContent = 'Visez une autre carte';
@@ -221,7 +388,10 @@ const scenes = CARTES.map((carte, i) => {
 function animer() {
   const dt = Math.min(horloge.getDelta(), 0.05);
   const maintenant = horloge.getElapsedTime();
-  for (const e of scenes) if (e.debut !== null) e.effet.animer(maintenant - e.debut, dt);
+  for (const e of scenes) {
+    if (e.enVideo && e.video.animer(maintenant - e.debutVideo)) { e.enVideo = false; e.debut = maintenant; }
+    if (e.debut !== null) e.effet.animer(maintenant - e.debut, dt);
+  }
   renderer.render(scene, camera);
 }
 
